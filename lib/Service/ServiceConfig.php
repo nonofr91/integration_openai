@@ -21,6 +21,25 @@ use OCA\OpenAi\AppInfo\Application;
  * describe which service they belong to.
  */
 class ServiceConfig implements JsonSerializable {
+	/*
+	 * Constants added after 5.x must not live in Application: during an app
+	 * update the old Application class is already loaded, so the migrations
+	 * would not see them.
+	 */
+
+	/**
+	 * The modalities the admin can select models for. Each selected model of a
+	 * modality is exposed as one task processing provider per task type of
+	 * that modality.
+	 */
+	public const MODALITY_TEXT = 'text';
+	public const MODALITY_IMAGE = 'image';
+	public const MODALITY_STT = 'stt';
+	public const MODALITY_TTS = 'tts';
+
+	/** Sent to and accepted from the frontend in place of a stored secret */
+	public const SECRET_PLACEHOLDER = '**********';
+
 	/**
 	 * Value types of the writable service properties, used for validation
 	 * when the admin saves a service.
@@ -62,6 +81,17 @@ class ServiceConfig implements JsonSerializable {
 
 	/** Properties that are stored encrypted and never sent to the frontend */
 	public const SECRET_PROPERTIES = ['api_key', 'basic_password'];
+
+	/** Transcription upload limit that OpenAI documents */
+	private const OPENAI_TRANSCRIPTION_UPLOAD_BYTES = 25 * 1000 * 1000;
+	/** Transcription upload limit that Eden AI documents */
+	private const EDEN_AI_TRANSCRIPTION_UPLOAD_BYTES = 100 * 1000 * 1000;
+	/**
+	 * Transcription upload limit of IONOS, which its documentation does not
+	 * mention. IONOS rejects request bodies over 15.5 MiB; the rest is left
+	 * for the other parts of the multipart request.
+	 */
+	private const IONOS_TRANSCRIPTION_UPLOAD_BYTES = 15 * 1024 * 1024;
 
 	/**
 	 * @param array<int, int> $quotas
@@ -290,6 +320,46 @@ class ServiceConfig implements JsonSerializable {
 	}
 
 	/**
+	 * Longest audio sent in one transcription request, in seconds. Longer audio
+	 * is cut into chunks of this length, which have to stay below the size and
+	 * duration limits of the service.
+	 */
+	public function getTranscriptionChunkSeconds(): int {
+		if ($this->isUsingOpenAi() || $this->isUsingEdenAi()) {
+			// OpenAI documents only an upload size limit. Eden AI accepts 100 MB,
+			// but some of the providers it forwards to reject more than 25 MB.
+			return AudioTranscodingService::chunkSecondsFittingInto(self::OPENAI_TRANSCRIPTION_UPLOAD_BYTES);
+		}
+		if ($this->isUsingMistral()) {
+			// Mistral rejects audio over 60 minutes
+			return 55 * 60;
+		}
+		if ($this->isUsingIonos()) {
+			// IONOS rejects audio over 10 minutes
+			return 9 * 60;
+		}
+		// also for OpenRouter, whose upstream providers time out after 60 seconds per request
+		return 5 * 60;
+	}
+
+	/**
+	 * Largest audio upload the service accepts in one transcription request,
+	 * in bytes, or null if it is not known
+	 */
+	public function getTranscriptionUploadLimitBytes(): ?int {
+		if ($this->isUsingOpenAi()) {
+			return self::OPENAI_TRANSCRIPTION_UPLOAD_BYTES;
+		}
+		if ($this->isUsingEdenAi()) {
+			return self::EDEN_AI_TRANSCRIPTION_UPLOAD_BYTES;
+		}
+		if ($this->isUsingIonos()) {
+			return self::IONOS_TRANSCRIPTION_UPLOAD_BYTES;
+		}
+		return null;
+	}
+
+	/**
 	 * Eden AI serves the global endpoint and an EU one that only exposes
 	 * models cleared for European processing. Both behave the same way here.
 	 */
@@ -423,10 +493,10 @@ class ServiceConfig implements JsonSerializable {
 
 	public function isModalityEnabled(string $modality): bool {
 		return match ($modality) {
-			Application::MODALITY_TEXT => $this->textEnabled,
-			Application::MODALITY_IMAGE => $this->imageEnabled,
-			Application::MODALITY_STT => $this->sttEnabled,
-			Application::MODALITY_TTS => $this->ttsEnabled,
+			self::MODALITY_TEXT => $this->textEnabled,
+			self::MODALITY_IMAGE => $this->imageEnabled,
+			self::MODALITY_STT => $this->sttEnabled,
+			self::MODALITY_TTS => $this->ttsEnabled,
 			default => false,
 		};
 	}
@@ -442,10 +512,10 @@ class ServiceConfig implements JsonSerializable {
 			return [];
 		}
 		return match ($modality) {
-			Application::MODALITY_TEXT => $this->textModels,
-			Application::MODALITY_IMAGE => $this->imageModels,
-			Application::MODALITY_STT => $this->sttModels,
-			Application::MODALITY_TTS => $this->ttsModels,
+			self::MODALITY_TEXT => $this->textModels,
+			self::MODALITY_IMAGE => $this->imageModels,
+			self::MODALITY_STT => $this->sttModels,
+			self::MODALITY_TTS => $this->ttsModels,
 			default => [],
 		};
 	}
@@ -543,8 +613,8 @@ class ServiceConfig implements JsonSerializable {
 	 */
 	public function jsonSerializeRedacted(): array {
 		$values = $this->jsonSerialize();
-		$values['api_key'] = $this->apiKey === '' ? '' : Application::SECRET_PLACEHOLDER;
-		$values['basic_password'] = $this->basicPassword === '' ? '' : Application::SECRET_PLACEHOLDER;
+		$values['api_key'] = $this->apiKey === '' ? '' : self::SECRET_PLACEHOLDER;
+		$values['basic_password'] = $this->basicPassword === '' ? '' : self::SECRET_PLACEHOLDER;
 		$values['display_name'] = $this->getDisplayName();
 		$values['is_using_openai'] = $this->isUsingOpenAi();
 		$values['model_endpoint_url'] = $this->getRequestUrl() . '/models';
