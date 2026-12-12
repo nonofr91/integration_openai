@@ -122,6 +122,16 @@ class OpenAiProviderTest extends TestCase {
 
 		$this->rootFolder = $this->createMock(\OCP\Files\IRootFolder::class);
 
+		// without ffmpeg, so that the audio is uploaded as it is whatever the test machine has installed
+		$binaryFinder = $this->createMock(\OCP\IBinaryFinder::class);
+		$binaryFinder->method('findBinaryPath')->willReturn(false);
+		$config = $this->createMock(\OCP\IConfig::class);
+		$config->method('getSystemValueString')->willReturn('');
+		$audioTranscodingService = new \OCA\OpenAi\Service\AudioTranscodingService(
+			$binaryFinder, $config, \OCP\Server::get(\OCP\ITempManager::class),
+			$this->createMock(\OCP\IL10N::class), $this->createMock(\Psr\Log\LoggerInterface::class),
+			$this->createMock(\OCP\IAppConfig::class),
+		);
 		$this->openAiApiService = new OpenAiAPIService(
 			\OCP\Server::get(\Psr\Log\LoggerInterface::class),
 			$this->createMock(\OCP\IL10N::class),
@@ -140,6 +150,7 @@ class OpenAiProviderTest extends TestCase {
 			$this->createMock(\OCP\Notification\IManager::class),
 			\OCP\Server::get(QuotaRuleService::class),
 			$this->servicesService,
+			$audioTranscodingService,
 			$clientService,
 			true,
 		);
@@ -1031,7 +1042,16 @@ class OpenAiProviderTest extends TestCase {
 
 		$file = $this->createMock(\OCP\Files\File::class);
 		$file->method('isReadable')->willReturn(true);
+		$file->method('getMimeType')->willReturn('audio/mpeg');
+		$file->method('getSize')->willReturn(strlen($inputSpeech));
+		$file->method('getName')->willReturn('speech.mp3');
 		$file->method('getContent')->willReturn($inputSpeech);
+		$file->method('fopen')->willReturnCallback(static function () use ($inputSpeech) {
+			$stream = fopen('php://memory', 'r+');
+			fwrite($stream, $inputSpeech);
+			rewind($stream);
+			return $stream;
+		});
 
 		$transcribedText = 'Hello world';
 		$translatedText = 'Bonjour le monde';
@@ -1162,6 +1182,151 @@ class OpenAiProviderTest extends TestCase {
 		$usage = $this->quotaUsageMapper->getQuotaUnitsOfUser(self::TEST_USER1, Application::QUOTA_TYPE_SPEECH);
 		$this->assertEquals(72, $usage);
 		// Clear quota usage
+		$this->quotaUsageMapper->deleteUserQuotaUsages(self::TEST_USER1);
+	}
+
+	public function testSpeechSpeedIsSentToOpenAi(): void {
+		$inputText = 'This is a test prompt';
+		$responseAudio = 'raw audio bytes';
+		$url = self::OPENAI_API_BASE . 'audio/speech';
+
+		$options = ['timeout' => Application::OPENAI_DEFAULT_REQUEST_TIMEOUT, 'headers' => ['User-Agent' => Application::USER_AGENT, 'Authorization' => self::AUTHORIZATION_HEADER, 'Content-Type' => 'application/json']];
+		$options['body'] = json_encode([
+			'input' => $inputText,
+			'voice' => Application::DEFAULT_SPEECH_VOICE,
+			'model' => Application::DEFAULT_SPEECH_MODEL_ID,
+			'response_format' => 'mp3',
+			'speed' => 1.5,
+		]);
+
+		$iResponse = $this->createMock(\OCP\Http\Client\IResponse::class);
+		$iResponse->method('getBody')->willReturn($responseAudio);
+		$iResponse->method('getStatusCode')->willReturn(200);
+		$iResponse->method('getHeader')->with('Content-Type')->willReturn('audio/mpeg');
+
+		$this->iClient->expects($this->once())->method('post')->with($url, $options)->willReturn($iResponse);
+
+		$result = $this->openAiApiService->requestSpeechCreation(
+			self::TEST_USER1,
+			$this->service,
+			$inputText,
+			self::TTS_MODEL,
+			Application::DEFAULT_SPEECH_VOICE,
+			1.5,
+		);
+
+		$this->assertSame(['body' => $responseAudio, 'content-type' => 'audio/mpeg'], $result);
+		$this->quotaUsageMapper->deleteUserQuotaUsages(self::TEST_USER1);
+	}
+
+	public function testSpeechSpeedIsNotSentToMistral(): void {
+		$service = ServiceConfig::fromArray('mistral-service', [
+			'url' => 'https://api.mistral.ai/v1',
+			'api_key' => 'Mistral test API key',
+		]);
+		$inputText = 'This is a test prompt';
+		$responseAudio = 'raw audio bytes';
+		$url = 'https://api.mistral.ai/v1/audio/speech';
+
+		$options = ['timeout' => Application::OPENAI_DEFAULT_REQUEST_TIMEOUT, 'headers' => ['User-Agent' => Application::USER_AGENT, 'Authorization' => 'Bearer Mistral test API key', 'Content-Type' => 'application/json'], 'nextcloud' => ['allow_local_address' => true]];
+		$options['body'] = json_encode([
+			'input' => $inputText,
+			'voice' => 'voice_481',
+			'model' => 'voxtral-mini-tts-3',
+			'response_format' => 'mp3',
+		]);
+
+		$iResponse = $this->createMock(\OCP\Http\Client\IResponse::class);
+		$iResponse->method('getBody')->willReturn($responseAudio);
+		$iResponse->method('getStatusCode')->willReturn(200);
+		$iResponse->method('getHeader')->with('Content-Type')->willReturn('audio/mpeg');
+
+		$this->iClient->expects($this->once())->method('post')->with($url, $options)->willReturn($iResponse);
+
+		$result = $this->openAiApiService->requestSpeechCreation(
+			self::TEST_USER1,
+			$service,
+			$inputText,
+			'voxtral-mini-tts-3',
+			'voice_481',
+			2.0,
+		);
+
+		$this->assertSame(['body' => $responseAudio, 'content-type' => 'audio/mpeg'], $result);
+		$this->quotaUsageMapper->deleteUserQuotaUsages(self::TEST_USER1);
+	}
+
+	public function testSpeechSpeedIsSentToCustomService(): void {
+		$service = ServiceConfig::fromArray('custom-speech-service', [
+			'url' => 'https://speech-generator.ai/v1',
+			'api_key' => 'Custom speech test API key',
+		]);
+		$inputText = 'This is a test prompt';
+		$responseAudio = 'raw audio bytes';
+		$url = 'https://speech-generator.ai/v1/audio/speech';
+
+		$options = ['timeout' => Application::OPENAI_DEFAULT_REQUEST_TIMEOUT, 'headers' => ['User-Agent' => Application::USER_AGENT, 'Authorization' => 'Bearer Custom speech test API key', 'Content-Type' => 'application/json'], 'nextcloud' => ['allow_local_address' => true]];
+		$options['body'] = json_encode([
+			'input' => $inputText,
+			'voice' => 'custom-voice',
+			'model' => 'custom-tts-model',
+			'response_format' => 'mp3',
+			'speed' => 2.0,
+		]);
+
+		$iResponse = $this->createMock(\OCP\Http\Client\IResponse::class);
+		$iResponse->method('getBody')->willReturn($responseAudio);
+		$iResponse->method('getStatusCode')->willReturn(200);
+		$iResponse->method('getHeader')->with('Content-Type')->willReturn('audio/mpeg');
+
+		$this->iClient->expects($this->once())->method('post')->with($url, $options)->willReturn($iResponse);
+
+		$result = $this->openAiApiService->requestSpeechCreation(
+			self::TEST_USER1,
+			$service,
+			$inputText,
+			'custom-tts-model',
+			'custom-voice',
+			2.0,
+		);
+
+		$this->assertSame(['body' => $responseAudio, 'content-type' => 'audio/mpeg'], $result);
+		$this->quotaUsageMapper->deleteUserQuotaUsages(self::TEST_USER1);
+	}
+
+	public function testSpeechBase64JsonResponseIsDecoded(): void {
+		$service = ServiceConfig::fromArray('mistral-service', [
+			'url' => 'https://api.mistral.ai/v1',
+			'api_key' => 'Mistral test API key',
+		]);
+		$inputText = 'This is a test prompt';
+		$responseAudio = "\x00\xffbinary audio\x10";
+		$url = 'https://api.mistral.ai/v1/audio/speech';
+
+		$options = ['timeout' => Application::OPENAI_DEFAULT_REQUEST_TIMEOUT, 'headers' => ['User-Agent' => Application::USER_AGENT, 'Authorization' => 'Bearer Mistral test API key', 'Content-Type' => 'application/json'], 'nextcloud' => ['allow_local_address' => true]];
+		$options['body'] = json_encode([
+			'input' => $inputText,
+			'voice' => 'voice_481',
+			'model' => 'voxtral-mini-tts-3',
+			'response_format' => 'mp3',
+		]);
+
+		$iResponse = $this->createMock(\OCP\Http\Client\IResponse::class);
+		$iResponse->method('getBody')->willReturn(json_encode(['audio_data' => base64_encode($responseAudio)]));
+		$iResponse->method('getStatusCode')->willReturn(200);
+		$iResponse->method('getHeader')->with('Content-Type')->willReturn('application/json');
+
+		$this->iClient->expects($this->once())->method('post')->with($url, $options)->willReturn($iResponse);
+
+		$result = $this->openAiApiService->requestSpeechCreation(
+			self::TEST_USER1,
+			$service,
+			$inputText,
+			'voxtral-mini-tts-3',
+			'voice_481',
+		);
+
+		$this->assertSame(['body' => $responseAudio, 'content-type' => 'audio/mpeg'], $result);
 		$this->quotaUsageMapper->deleteUserQuotaUsages(self::TEST_USER1);
 	}
 
@@ -1667,6 +1832,10 @@ TEXT;
 							'text' => 'Hi there!',
 						],
 						[
+							'type' => 'text',
+							'text' => 'Attached file "photo.jpg" (file ID: 42)',
+						],
+						[
 							'type' => 'image_url',
 							'image_url' => [
 								'url' => 'data:image/jpeg;base64,' . base64_encode($imageContent),
@@ -1687,10 +1856,7 @@ TEXT;
 		$iResponse->method('getStatusCode')->willReturn(200);
 		$iResponse->method('getHeader')->with('Content-Type')->willReturn('application/json');
 
-		$this->iClient->expects($this->once())->method('post')->willReturnCallback(function ($urlArg, $optionsArg) use ($url, $options, $iResponse) {
-			$GLOBALS['__debugDiff'] = ($optionsArg['body'] ?? '') . "\n===EXPECTED===\n" . ($options['body'] ?? '');
-			return $iResponse;
-		});
+		$this->iClient->expects($this->once())->method('post')->with($url, $options)->willReturn($iResponse);
 
 		$result = $provider->process(self::TEST_USER1, [
 			'input' => $prompt,
