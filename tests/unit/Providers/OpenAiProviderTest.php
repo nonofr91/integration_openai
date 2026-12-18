@@ -57,6 +57,7 @@ class OpenAiProviderTest extends TestCase {
 	public const APP_NAME = 'integration_openai';
 	public const TEST_USER1 = 'testuser';
 	public const OPENAI_API_BASE = 'https://api.openai.com/v1/';
+	public const CUSTOM_API_BASE = 'https://speech-generator.ai/v1';
 	public const AUTHORIZATION_HEADER = 'Bearer This is a PHPUnit test API key';
 	public const TEXT_MODEL = Application::DEFAULT_COMPLETION_MODEL_ID;
 	public const IMAGE_MODEL = Application::DEFAULT_IMAGE_MODEL_ID;
@@ -1278,7 +1279,10 @@ class OpenAiProviderTest extends TestCase {
 	}
 
 	public function testTextToSpeechProviderWithoutInputLimitSendsOneRequest(): void {
-		$service = $this->servicesService->addService(['tts_input_limit' => 0]);
+		$service = $this->servicesService->addService([
+			'url' => self::CUSTOM_API_BASE,
+			'tts_input_limit' => 0,
+		]);
 		$this->servicesService->setUserCredentials(self::TEST_USER1, $service->getId(), [
 			'api_key' => 'This is a PHPUnit test API key',
 		]);
@@ -1315,6 +1319,50 @@ class OpenAiProviderTest extends TestCase {
 				$inputText . "\n\n" . 'This was generated using Artificial Intelligence.',
 				json_decode($requests[0]['body'], true)['input'],
 			);
+			$this->assertSame('audio-bytes', $result['speech']->getData());
+		} finally {
+			$this->servicesService->deleteService($service->getId());
+			$this->quotaUsageMapper->deleteUserQuotaUsages(self::TEST_USER1);
+		}
+	}
+
+	public function testTextToSpeechProviderDoesNotChunkNonOpenAiByDefault(): void {
+		// a non-OpenAI service without a configured limit keeps the previous
+		// behavior of sending the whole input in one request — only OpenAI
+		// gets the documented 4096 default
+		$service = $this->servicesService->addService(['url' => self::CUSTOM_API_BASE]);
+		$this->servicesService->setUserCredentials(self::TEST_USER1, $service->getId(), [
+			'api_key' => 'This is a PHPUnit test API key',
+		]);
+		try {
+			$watermarkingService = $this->createMock(WatermarkingService::class);
+			$watermarkingService->method('markAudio')->willReturnArgument(0);
+			$TTSProvider = new TextToSpeechProvider(
+				$this->openAiApiService,
+				$l10n = $this->createMock(\OCP\IL10N::class),
+				$this->createMock(\Psr\Log\LoggerInterface::class),
+				$watermarkingService,
+				new ChunkService(),
+				$service,
+				self::TTS_MODEL,
+			);
+			$l10n->method('t')->willReturn('This was generated using Artificial Intelligence.');
+
+			// longer than OpenAI's 4096, but this service gets no implicit limit
+			$inputText = str_repeat('A test sentence. ', 300);
+
+			$requests = [];
+			$this->iClient->method('post')->willReturnCallback(function ($url, $options) use (&$requests) {
+				$requests[] = $options;
+				$iResponse = $this->createMock(\OCP\Http\Client\IResponse::class);
+				$iResponse->method('getBody')->willReturn('audio-bytes');
+				$iResponse->method('getStatusCode')->willReturn(200);
+				return $iResponse;
+			});
+
+			$result = $TTSProvider->process(self::TEST_USER1, ['input' => $inputText], fn () => true);
+
+			$this->assertCount(1, $requests, 'A non-OpenAI service gets the whole input in one request by default');
 			$this->assertSame('audio-bytes', $result['speech']->getData());
 		} finally {
 			$this->servicesService->deleteService($service->getId());
@@ -1415,7 +1463,7 @@ class OpenAiProviderTest extends TestCase {
 	public function testTextToSpeechProviderPreflightsQuotaWithoutInputLimit(): void {
 		// a service without an input limit still cannot overrun the speech quota
 		$limitedService = $this->servicesService->addService([
-			'url' => self::OPENAI_API_BASE,
+			'url' => self::CUSTOM_API_BASE,
 			'api_key' => '123456',
 			'name' => 'unlimited-quota-service',
 			'tts_models' => [self::TTS_MODEL],
@@ -1610,6 +1658,9 @@ class OpenAiProviderTest extends TestCase {
 			$this->assertStringContainsString('MP3', $e->getMessage());
 		}
 
+		// the rejected part must not be billed: usage is only recorded for
+		// audio that actually passes validation
+		$this->assertEquals(0, $this->quotaUsageMapper->getQuotaUnitsOfUser(self::TEST_USER1, Application::QUOTA_TYPE_SPEECH));
 		$this->quotaUsageMapper->deleteUserQuotaUsages(self::TEST_USER1);
 	}
 

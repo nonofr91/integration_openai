@@ -146,7 +146,7 @@ class ServiceConfig implements JsonSerializable {
 		private array $imageModels = [],
 		private array $sttModels = [],
 		private array $ttsModels = [],
-		private ?int $ttsInputLimit = self::DEFAULT_SPEECH_INPUT_LIMIT,
+		private ?int $ttsInputLimit = null,
 		private array $quotas = Application::DEFAULT_QUOTAS,
 	) {
 	}
@@ -494,7 +494,10 @@ class ServiceConfig implements JsonSerializable {
 	 * any length
 	 */
 	public function getTtsInputLimit(): ?int {
-		return $this->ttsInputLimit;
+		// Unset means OpenAI's documented 4096 on OpenAI itself; other backends
+		// get no implicit limit so chunked synthesis — which only supports MP3
+		// parts — stays opt-in where the response format is not guaranteed.
+		return $this->ttsInputLimit ?? ($this->isUsingOpenAi() ? self::DEFAULT_SPEECH_INPUT_LIMIT : null);
 	}
 
 	public function getDefaultImageSize(): string {

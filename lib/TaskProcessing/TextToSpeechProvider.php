@@ -15,6 +15,7 @@ use OCA\OpenAi\Service\FileFormatDetector;
 use OCA\OpenAi\Service\OpenAiAPIService;
 use OCA\OpenAi\Service\ServiceConfig;
 use OCA\OpenAi\Service\WatermarkingService;
+use OCP\Db\Exception as DBException;
 use OCP\IL10N;
 use OCP\TaskProcessing\EShapeType;
 use OCP\TaskProcessing\Exception\ProcessingException;
@@ -192,7 +193,7 @@ class TextToSpeechProvider implements ISynchronousWatermarkingProvider {
 				if (!$running) {
 					throw new ProcessingException('OpenAI/LocalAI task cancelled');
 				}
-				$apiResponse = $this->openAiAPIService->requestSpeechCreation($userId, $this->service, $chunk, $model, $voice, $speed);
+				$apiResponse = $this->openAiAPIService->requestSpeechCreation($userId, $this->service, $chunk, $model, $voice, $speed, recordUsage: false);
 
 				if (!isset($apiResponse['body'])) {
 					$this->logger->warning('OpenAI/LocalAI\'s text to speech generation failed: no speech returned');
@@ -220,6 +221,13 @@ class TextToSpeechProvider implements ISynchronousWatermarkingProvider {
 				if ($part === '') {
 					$this->logger->warning('OpenAI/LocalAI\'s text to speech generation failed: no speech returned');
 					throw new ProcessingException('OpenAI/LocalAI\'s text to speech generation failed: no speech returned');
+				}
+				// Usage is recorded only after the part passes validation, so a
+				// rejected response never bills the user for audio it does not get.
+				try {
+					$this->openAiAPIService->createQuotaUsage($userId ?? '', Application::QUOTA_TYPE_SPEECH, mb_strlen($chunk), $this->service);
+				} catch (DBException $e) {
+					$this->logger->warning('Could not create quota usage for user: ' . $userId . ' and quota type: ' . Application::QUOTA_TYPE_SPEECH . '. Error: ' . $e->getMessage());
 				}
 				$audioParts[] = $part;
 			}
