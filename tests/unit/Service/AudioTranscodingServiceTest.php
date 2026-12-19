@@ -11,13 +11,17 @@ namespace OCA\OpenAi\Tests\Unit\Service;
 
 use OCA\OpenAi\Service\AudioTranscodingService;
 use OCA\OpenAi\Service\FileFormatDetector;
+use OCA\OpenAi\Service\TaskUserL10n;
 use OCP\Files\File;
 use OCP\IAppConfig;
 use OCP\IBinaryFinder;
 use OCP\IConfig;
 use OCP\IL10N;
 use OCP\ITempManager;
+use OCP\IUserManager;
+use OCP\L10N\IFactory;
 use OCP\TaskProcessing\Exception\UserFacingProcessingException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -88,8 +92,9 @@ class AudioTranscodingServiceTest extends TestCase {
 		$config->method('getSystemValueString')->with('preview_ffmpeg_path', '')->willReturn($ffmpegPath);
 		$l10n = $this->createMock(IL10N::class);
 		$l10n->method('t')->willReturnArgument(0);
+		$taskUserL10n = new TaskUserL10n($this->createMock(IUserManager::class), $this->createMock(IFactory::class), $l10n);
 		return new AudioTranscodingService(
-			$this->binaryFinder, $config, $tempManager ?? $this->tempManager, $l10n, $this->logger, $this->appConfig,
+			$this->binaryFinder, $config, $tempManager ?? $this->tempManager, $taskUserL10n, $this->logger, $this->appConfig,
 		);
 	}
 
@@ -164,9 +169,7 @@ class AudioTranscodingServiceTest extends TestCase {
 		];
 	}
 
-	/**
-	 * @dataProvider unconvertedWithoutFfmpegProvider
-	 */
+	#[DataProvider('unconvertedWithoutFfmpegProvider')]
 	public function testFileIsSentUnconvertedWithoutFfmpeg(string $mimeType, string $content, string $name, ?int $size, string $expectedExtension): void {
 		$this->binaryFinder->method('findBinaryPath')->with('ffmpeg')->willReturn(false);
 		$file = $this->createFile($mimeType, $content, $name, $size);
@@ -235,9 +238,7 @@ class AudioTranscodingServiceTest extends TestCase {
 		];
 	}
 
-	/**
-	 * @dataProvider smallAudioProvider
-	 */
+	#[DataProvider('smallAudioProvider')]
 	public function testSmallAudioIsConvertedWithFfmpeg(string $mimeType, string $content, string $name): void {
 		$service = $this->createServiceWithFakeFfmpeg(
 			'printf "chunk000.mp3,0.000000,1.000000\n" > "$dir/chunks.csv"; printf converted > "$dir/chunk000.mp3"',
@@ -284,6 +285,21 @@ class AudioTranscodingServiceTest extends TestCase {
 		}
 	}
 
+	public function testLastChunkAboveMinimumIsKept(): void {
+		$service = $this->createServiceWithFakeFfmpeg(
+			'printf "chunk000.mp3,0.000000,10.008000\nchunk001.mp3,10.008000,20.016000\nchunk002.mp3,20.016000,20.516000\n" > "$dir/chunks.csv"; '
+			. 'printf first > "$dir/chunk000.mp3"; printf second > "$dir/chunk001.mp3"; printf tail > "$dir/chunk002.mp3"',
+		);
+
+		$chunks = $this->prepare($this->createFile('video/mp4', 'mp4 bytes', 'clip.mp4'), $service, 10);
+
+		$this->assertSame([
+			['content' => 'first', 'extension' => 'mp3', 'offset' => 0.0],
+			['content' => 'second', 'extension' => 'mp3', 'offset' => 10.008],
+			['content' => 'tail', 'extension' => 'mp3', 'offset' => 20.016],
+		], $chunks);
+	}
+
 	public function testShortAudioInASingleChunkIsKept(): void {
 		$service = $this->createServiceWithFakeFfmpeg(
 			'printf "chunk000.mp3,0.000000,0.500000\n" > "$dir/chunks.csv"; printf short > "$dir/chunk000.mp3"',
@@ -306,9 +322,7 @@ class AudioTranscodingServiceTest extends TestCase {
 		];
 	}
 
-	/**
-	 * @dataProvider failedConversionProvider
-	 */
+	#[DataProvider('failedConversionProvider')]
 	public function testFailedConversionFallsBackToTheOriginal(string $script, string $expectedReason): void {
 		$service = $this->createServiceWithFakeFfmpeg($script);
 		$this->logger->expects($this->exactly(2))->method('warning')->with($this->stringContains($expectedReason));

@@ -23,6 +23,7 @@ use OCA\OpenAi\Service\QuotaRuleService;
 use OCA\OpenAi\Service\ServiceConfig;
 use OCA\OpenAi\Service\ServicesService;
 use OCA\OpenAi\Service\StreamingService;
+use OCA\OpenAi\Service\TaskUserL10n;
 use OCA\OpenAi\Service\WatermarkingService;
 use OCA\OpenAi\TaskProcessing\AudioToTextProvider;
 use OCA\OpenAi\TaskProcessing\ImageToImageProvider;
@@ -33,13 +34,13 @@ use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
 use OCP\ICacheFactory;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\MockObject\MockObject;
 use Test\TestCase;
 use Test\Util\User\Dummy;
 
-/**
- * @group DB
- */
+#[Group('DB')]
 class MultiServiceTest extends TestCase {
 	public const APP_NAME = 'integration_openai';
 	public const TEST_USER1 = 'testuser';
@@ -100,7 +101,8 @@ class MultiServiceTest extends TestCase {
 		$config->method('getSystemValueString')->willReturn('');
 		$this->openAiApiService = $this->createApiService(new AudioTranscodingService(
 			$binaryFinder, $config, \OCP\Server::get(\OCP\ITempManager::class),
-			$this->createMock(\OCP\IL10N::class), $this->createMock(\Psr\Log\LoggerInterface::class),
+			new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(\OCP\IL10N::class)),
+			$this->createMock(\Psr\Log\LoggerInterface::class),
 			$this->createMock(\OCP\IAppConfig::class),
 		));
 	}
@@ -124,17 +126,18 @@ class MultiServiceTest extends TestCase {
 			),
 			new ContentChunkParserService(),
 			new OpenAiFileService(
-				$this->createMock(\OCP\IL10N::class),
 				$this->createMock(\OCP\Files\IRootFolder::class),
 				$this->createMock(\OCP\TaskProcessing\IManager::class),
 				$this->createMock(\Psr\Log\LoggerInterface::class),
+				new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(\OCP\IL10N::class)),
 			),
 			$this->createMock(\OCP\Notification\IManager::class),
 			\OCP\Server::get(QuotaRuleService::class),
 			$this->servicesService,
 			$audioTranscodingService,
 			$this->clientService,
-			true
+			true,
+			new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $l10n),
 		);
 	}
 
@@ -196,6 +199,7 @@ class MultiServiceTest extends TestCase {
 			\OCP\Server::get(WatermarkingService::class),
 			$service,
 			self::SPEECH_MODEL,
+			new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(\OCP\IL10N::class)),
 		);
 
 		// the provider is named after its model and the service it belongs to
@@ -246,6 +250,7 @@ class MultiServiceTest extends TestCase {
 			\OCP\Server::get(WatermarkingService::class),
 			$service,
 			self::IMAGE_MODEL,
+			new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(\OCP\IL10N::class)),
 		);
 
 		$inputText = 'This is a test prompt';
@@ -300,6 +305,7 @@ class MultiServiceTest extends TestCase {
 			\OCP\Server::get(WatermarkingService::class),
 			$service,
 			self::IMAGE_MODEL,
+			new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(\OCP\IL10N::class)),
 		);
 
 		$inputImage = file_get_contents(__DIR__ . '/../../res/trees.jpg');
@@ -381,6 +387,7 @@ class MultiServiceTest extends TestCase {
 			\OCP\Server::get(WatermarkingService::class),
 			$service,
 			self::IMAGE_MODEL,
+			new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(\OCP\IL10N::class)),
 		);
 
 		$inputImage = file_get_contents(__DIR__ . '/../../res/trees.jpg');
@@ -454,9 +461,7 @@ class MultiServiceTest extends TestCase {
 		];
 	}
 
-	/**
-	 * @dataProvider audioToTextProvider
-	 */
+	#[DataProvider('audioToTextProvider')]
 	public function testAudioToTextProvider(string $inputSpeech, string $fileName, string $expectedUploadName): void {
 		$service = $this->addService([
 			'url' => self::TRANSCRIPTION_BASE,
@@ -471,6 +476,7 @@ class MultiServiceTest extends TestCase {
 			$this->createMock(\OCP\IL10N::class),
 			$service,
 			self::TRANSCRIPTION_MODEL,
+			new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(\OCP\IL10N::class)),
 		);
 
 		$file = $this->createMock(\OCP\Files\File::class);
@@ -528,10 +534,10 @@ class MultiServiceTest extends TestCase {
 	}
 
 	/**
-	 * @dataProvider chunkedTranscriptionProvider
 	 * @param array{string, string} $firstResponse content type and body
 	 * @param array{string, string} $secondResponse content type and body
 	 */
+	#[DataProvider('chunkedTranscriptionProvider')]
 	public function testChunkedTranscriptionIsMerged(string $format, array $firstResponse, array $secondResponse, string $expected): void {
 		$service = $this->addService([
 			'url' => self::TRANSCRIPTION_BASE,
@@ -740,6 +746,7 @@ class MultiServiceTest extends TestCase {
 			\OCP\Server::get(WatermarkingService::class),
 			$service,
 			self::IMAGE_MODEL,
+			new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(\OCP\IL10N::class)),
 		);
 
 		$this->assertNotSame($makeProvider($first)->getId(), $makeProvider($second)->getId());

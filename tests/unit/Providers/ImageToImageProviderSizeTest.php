@@ -12,6 +12,7 @@ namespace OCA\OpenAi\Tests\Unit\Provider;
 use OCA\OpenAi\AppInfo\Application;
 use OCA\OpenAi\Service\OpenAiAPIService;
 use OCA\OpenAi\Service\ServiceConfig;
+use OCA\OpenAi\Service\TaskUserL10n;
 use OCA\OpenAi\Service\WatermarkingService;
 use OCA\OpenAi\TaskProcessing\ImageToImageProvider;
 use OCP\Files\File;
@@ -19,6 +20,7 @@ use OCP\Http\Client\IClientService;
 use OCP\IL10N;
 use OCP\TaskProcessing\Exception\UserFacingProcessingException;
 use OCP\TaskProcessing\FileShaped;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -39,9 +41,7 @@ class ImageToImageProviderSizeTest extends TestCase {
 		);
 	}
 
-	/**
-	 * @dataProvider gptImage1InvalidSizeProvider
-	 */
+	#[DataProvider('gptImage1InvalidSizeProvider')]
 	public function testGptImage1RejectsInvalidSize(string $size): void {
 		$provider = $this->createProvider(
 			ServiceConfig::fromArray('openai', []),
@@ -67,9 +67,7 @@ class ImageToImageProviderSizeTest extends TestCase {
 		];
 	}
 
-	/**
-	 * @dataProvider gptImage1ValidSizeProvider
-	 */
+	#[DataProvider('gptImage1ValidSizeProvider')]
 	public function testGptImage1AcceptsValidSize(string $size): void {
 		$provider = $this->createProvider(
 			ServiceConfig::fromArray('openai', []),
@@ -105,9 +103,7 @@ class ImageToImageProviderSizeTest extends TestCase {
 		];
 	}
 
-	/**
-	 * @dataProvider ionosInvalidSizeProvider
-	 */
+	#[DataProvider('ionosInvalidSizeProvider')]
 	public function testIonosRejectsInvalidSize(string $size): void {
 		$provider = $this->createProvider(
 			ServiceConfig::fromArray('ionos', [
@@ -136,9 +132,7 @@ class ImageToImageProviderSizeTest extends TestCase {
 		];
 	}
 
-	/**
-	 * @dataProvider ionosValidSizeProvider
-	 */
+	#[DataProvider('ionosValidSizeProvider')]
 	public function testIonosAcceptsValidSize(string $size): void {
 		$provider = $this->createProvider(
 			ServiceConfig::fromArray('ionos', [
@@ -204,6 +198,7 @@ class ImageToImageProviderSizeTest extends TestCase {
 			$watermarking,
 			$service,
 			$model,
+			new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(\OCP\IL10N::class)),
 		);
 	}
 

@@ -24,6 +24,7 @@ use OCA\OpenAi\Service\QuotaRuleService;
 use OCA\OpenAi\Service\ServiceConfig;
 use OCA\OpenAi\Service\ServicesService;
 use OCA\OpenAi\Service\StreamingService;
+use OCA\OpenAi\Service\TaskUserL10n;
 use OCP\Files\File;
 use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
@@ -32,6 +33,7 @@ use OCP\ICacheFactory;
 use OCP\IL10N;
 use OCP\IUserManager;
 use OCP\Notification\IManager;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\MockObject\MockObject;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
@@ -39,9 +41,7 @@ use Test\TestCase;
 use Test\Util\User\Dummy;
 use Throwable;
 
-/**
- * @group DB
- */
+#[Group('DB')]
 class QuotaTest extends TestCase {
 	public const APP_NAME = 'integration_openai';
 	public const TEST_USER1 = 'testuser1';
@@ -104,17 +104,18 @@ class QuotaTest extends TestCase {
 			),
 			new ContentChunkParserService(),
 			new OpenAiFileService(
-				$this->createMock(IL10N::class),
 				$this->createMock(\OCP\Files\IRootFolder::class),
 				$this->createMock(\OCP\TaskProcessing\IManager::class),
 				$this->createMock(LoggerInterface::class),
+				new TaskUserL10n($this->createMock(\OCP\IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(\OCP\IL10N::class)),
 			),
 			$this->notificationManager,
 			\OCP\Server::get(QuotaRuleService::class),
 			$this->servicesService,
 			$this->audioTranscodingService,
 			\OCP\Server::get(IClientService::class),
-			true
+			true,
+			new TaskUserL10n($this->createMock(IUserManager::class), $this->createMock(\OCP\L10N\IFactory::class), $this->createMock(IL10N::class)),
 		);
 	}
 
@@ -152,7 +153,7 @@ class QuotaTest extends TestCase {
 		$this->cacheFactory->method('createLocal')->willReturn($cache);
 		$key = 'quota_exceeded_' . self::TEST_USER1 . '_' . Application::QUOTA_TYPE_TEXT . '_' . $this->service->getId();
 
-		$cache->expects($this->any())->method('get')->with($key)->willReturn($this->onConsecutiveCalls(null, true, true));
+		$cache->expects($this->any())->method('get')->with($key)->willReturnOnConsecutiveCalls(null, true, true);
 		$cache->expects($this->once())->method('set')->with($key, true, 3600);
 
 		$this->notificationManager->expects($this->once())->method('notify');
