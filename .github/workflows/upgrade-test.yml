@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   matrix:
-    runs-on: ubuntu-latest-low
+    runs-on: ubuntu-latest
     outputs:
       server: ${{ steps.versions.outputs.branches-min }}
       from: ${{ steps.from.outputs.from }}
@@ -175,7 +175,7 @@ jobs:
   summary:
     permissions:
       contents: none
-    runs-on: ubuntu-latest-low
+    runs-on: ubuntu-latest
     needs: [upgrade]
 
     if: always()
